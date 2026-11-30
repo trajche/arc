@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.6
+
+- Right-click a link: "Open Link in Space" opens it in any other space, in a
+  new tab at the top of that space's list, without taking you there. Firefox's
+  own item next to it names a container — which can be shared by two spaces,
+  or by none — so it offered to open a link in "Personal" while you were in
+  Work. The sidebar says where the tab went, with a Switch back.
+
 ## 0.7.5
 
 - Cmd/Ctrl+click (or middle-click) on the sidebar's back and forward buttons

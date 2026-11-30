@@ -9,9 +9,15 @@ const MENU = {
   move: "arcfox-move",
   closeAbove: "arcfox-close-above",
   closeBelow: "arcfox-close-below",
+  openIn: "arcfox-open-in",
 };
 const MOVE_PREFIX = "arcfox-move:";
 let moveChildren = [];
+// "Open Link in Space >" on a page's link menu. Firefox's own menu there is
+// per container ("Open Link in New 😎 Personal Tab"), which names whatever
+// container the space happens to share -- spaces are what Arc has.
+const OPEN_PREFIX = "arcfox-open:";
+let openChildren = [];
 const EXT_PREFIX = "arcfox-ext:"; // tab menu items other extensions added
 const extensionItems = new Map(); // menu id -> { extensionId, id, title } (null for the separator)
 
@@ -168,6 +174,8 @@ function createMenus() {
     browser.menus.create({ id: MENU.move, title: "Move to Space", contexts: ["tab"] });
     browser.menus.create({ id: MENU.closeAbove, title: "Close Tabs Above", contexts: ["tab"], visible: false });
     browser.menus.create({ id: MENU.closeBelow, title: "Close Tabs Below", contexts: ["tab"], visible: false });
+    openChildren = [];
+    browser.menus.create({ id: MENU.openIn, title: "Open Link in Space", contexts: ["link"] });
   });
 }
 
@@ -718,7 +726,39 @@ async function itemOfTab(tab) {
   return { state, found: itemId ? ArcFox.findItem(state, itemId) : null, itemId };
 }
 
+/**
+ * Fill "Open Link in Space" with the other spaces. Firefox's own link menu
+ * offers the containers ("Open Link in New 😎 Personal Tab"), which is the
+ * wrong unit here: two spaces can share one container, so that item names a
+ * space you are not in, and a space without a container isn't there at all.
+ * The space you are in is left out -- that is Firefox's "Open Link in New
+ * Tab", right above.
+ */
+async function showOpenInSpace(info, tab) {
+  const state = await ArcFox.getState();
+  for (const id of openChildren) browser.menus.remove(id);
+  openChildren = [];
+  browser.menus.update(MENU.openIn, { visible: state.spaces.length > 1 && !tab?.incognito });
+  const current = tab ? (await ArcFox.getTabSpace(tab.id)) || (await ArcFox.getWindowSpace(tab.windowId, state)) : null;
+  for (const space of state.spaces) {
+    if (space.id === current) continue;
+    const id = OPEN_PREFIX + space.id;
+    browser.menus.create({
+      id,
+      parentId: MENU.openIn,
+      title: `${space.icon ? space.icon + "  " : ""}${space.name}`,
+      contexts: ["link"],
+    });
+    openChildren.push(id);
+  }
+  browser.menus.refresh();
+}
+
 browser.menus.onShown.addListener(async (info, tab) => {
+  if (info.menuIds.includes(MENU.openIn)) {
+    await showOpenInSpace(info, tab);
+    return;
+  }
   if (!info.menuIds.includes(MENU.favAdd) || !tab) return;
   const { state, found } = await itemOfTab(tab);
   const isFav = !!found && ArcFox.isFavKey(found.key);
@@ -768,7 +808,7 @@ browser.menus.onShown.addListener(async (info, tab) => {
   browser.menus.refresh();
 });
 
-browser.menus.onClicked.addListener(async (info, tab) => {
+async function onMenuClicked(info, tab) {
   const id = String(info.menuItemId);
   const item = extensionItems.get(id);
   if (item) {
@@ -782,6 +822,30 @@ browser.menus.onClicked.addListener(async (info, tab) => {
       ArcFox.markClosing(doomed);
       await browser.tabs.remove(doomed);
     }
+    return;
+  }
+  if (id.startsWith(OPEN_PREFIX)) {
+    const state = await ArcFox.getState();
+    const space = state.spaces.find((s) => s.id === id.slice(OPEN_PREFIX.length));
+    const windowId = tab?.windowId ?? (await browser.windows.getLastFocused()).id;
+    if (!space || !info.linkUrl) return;
+    // At the top of that space's list, where its new tabs go, and in the
+    // background: opening a link somewhere else is not a reason to leave the
+    // space you are reading in. syncVisibility hides it until you go there.
+    const index = await ArcFox.topIndexOfSpace(windowId, space.id);
+    await ArcFox.createTabInSpace(windowId, space, { url: info.linkUrl, index, active: false });
+    await ArcFox.syncVisibility(windowId);
+    ArcFox.notify();
+    // The tab is hidden until you go to that space, so nothing on screen would
+    // show that the click did anything.
+    browser.runtime
+      .sendMessage({
+        type: "arcfox:opened-in-space",
+        windowId,
+        spaceId: space.id,
+        text: `Opened in ${ArcFox.containerName(space)}`,
+      })
+      .catch(() => {});
     return;
   }
   if (id.startsWith(MOVE_PREFIX)) {
@@ -803,7 +867,9 @@ browser.menus.onClicked.addListener(async (info, tab) => {
       if (found) await ArcFox.removeItem(itemId);
       break;
   }
-});
+}
+
+browser.menus.onClicked.addListener(onMenuClicked);
 
 /* ---------- Commands ---------- */
 

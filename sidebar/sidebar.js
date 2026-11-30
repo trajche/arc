@@ -704,7 +704,8 @@ function showToast(text, action = null) {
           "button",
           { className: "toast-act", onclick: action.run },
           action.label,
-          h("span", { className: "toast-key" }, action.key || (isMac ? "⌘Z" : "Ctrl+Z"))
+          // An action with no shortcut of its own says nothing where the key is.
+          action.key === null ? null : h("span", { className: "toast-key" }, action.key || (isMac ? "⌘Z" : "Ctrl+Z"))
         )
       : null
   );
@@ -1307,6 +1308,18 @@ function noteNavigation(tabId, label) {
 browser.runtime.onMessage.addListener((msg) => {
   if (msg?.type === "arcfox:changed") schedule(true);
   if (msg?.type === "arcfox:navigating" && msg.tabId !== undefined) noteNavigation(msg.tabId, msg.label);
+  // A link opened into another space lands in a hidden tab: say where it went,
+  // with the way there (see "Open Link in Space" in background.js).
+  if (msg?.type === "arcfox:opened-in-space" && msg.windowId === state.windowId) {
+    showToast(msg.text, {
+      label: "Switch",
+      key: null,
+      run: async () => {
+        await ArcFox.switchSpace(state.windowId, msg.spaceId);
+        schedule(true);
+      },
+    });
+  }
   if (msg?.type === "arcfox:focus-address" && msg.windowId === state.windowId) {
     browser.storage.session.remove("focusAddress");
     address.focus();
