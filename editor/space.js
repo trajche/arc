@@ -149,16 +149,79 @@ async function renderContainers() {
   );
   // A deleted container matches no option, which leaves the select empty ("No container").
   select.value = space ? space.container || "" : "new";
+  const spaces = (await ArcFox.getState()).spaces;
   const updateHint = () => {
-    const own = select.value === "new" || (space?.ownContainer && select.value === space.container);
+    const own = select.value === "new" || (select.value === space?.container && ArcFox.ownsContainer(space, spaces));
+    // Spaces imported from one Arc profile share its container, and a shared
+    // one keeps its own name: Arc naming it after one of them would leave the
+    // other's tabs in a container called after a space they are not in.
+    const shared = spaces.filter((s) => s.id !== space?.id && s.container === select.value).length > 0;
     hint.textContent = select.value
       ? own
         ? "Separate cookies and logins, like an Arc profile. Its name and color follow this space."
-        : "Tabs in this space open in this container (separate cookies and logins)."
+        : shared
+          ? "Shared with another space: they share cookies, logins and favorites, and the container keeps its own name."
+          : "Tabs in this space open in this container (separate cookies and logins)."
       : "Tabs share cookies and logins with the rest of Firefox.";
   };
   select.addEventListener("change", updateHint);
+  select.addEventListener("change", () => renderCleanup());
   updateHint();
+}
+
+/**
+ * Containers Arc made that no space points at any more -- a space was deleted,
+ * or moved to another container. Firefox keeps them, cookies and all, and
+ * nothing else in Arc shows them, so this is where they can be cleaned up.
+ * Two clicks each: the logins in a container go with it.
+ */
+async function renderCleanup() {
+  // Not one picked in the select above: it is about to be this space's.
+  const list = (await ArcFox.unusedContainers()).filter((c) => c.cookieStoreId !== select.value);
+  $("cleanup").hidden = !list.length;
+  $("cleanup-list").replaceChildren(...list.map(cleanupRow));
+  fitWindow();
+}
+
+function cleanupRow(c) {
+  let armed = null; // timer id while the button is armed
+  const reset = () => {
+    clearTimeout(armed);
+    armed = null;
+    btn.classList.remove("armed");
+    btn.textContent = "Remove";
+  };
+  const btn = h(
+    "button",
+    {
+      type: "button",
+      className: "remove",
+      onclick: async () => {
+        if (!armed) {
+          btn.classList.add("armed");
+          btn.textContent = c.tabs ? `Click again: delete, closing ${c.tabs} tab${c.tabs === 1 ? "" : "s"}` : "Click again to delete";
+          armed = setTimeout(reset, 4000);
+          return;
+        }
+        clearTimeout(armed);
+        btn.disabled = true;
+        await ArcFox.removeContainer(c.cookieStoreId);
+        // It is in the container dropdown too, and gone from Firefox now.
+        for (const opt of [...select.options]) if (opt.value === c.cookieStoreId) opt.remove();
+        await renderCleanup();
+      },
+    },
+    "Remove"
+  );
+  const detail = c.tabs ? `${c.tabs} open tab${c.tabs === 1 ? "" : "s"}` : "no open tabs";
+  return h(
+    "div",
+    { className: "cleanup-row" },
+    h("span", { className: "swatch", style: { "--c": c.colorCode } }),
+    h("span", { className: "cname" }, c.name),
+    h("span", { className: "cdetail" }, detail),
+    btn
+  );
 }
 
 async function fitWindow() {
@@ -186,6 +249,7 @@ async function save(e) {
       });
       container = created.cookieStoreId;
       ownContainer = true;
+      await ArcFox.rememberContainer(container);
     }
   } catch (err) {
     console.error("ArcFox: container update failed", err);
@@ -237,6 +301,7 @@ async function onDelete() {
   renderEmojis();
   renderColors();
   await renderContainers();
+  await renderCleanup();
 
   nameInput.addEventListener("input", () => {
     draft.name = nameInput.value;

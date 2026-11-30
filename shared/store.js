@@ -34,6 +34,12 @@ const ArcFox = (() => {
   const TAB_MENU_KEY = "tabMenus"; // storage.session: { [extensionId]: [{ id, title, tabIds, exceptTabIds }] }
   const STATUS_KEY = "tabStatus"; // storage.session: { [extensionId]: [{ tabId, text, busy, at }] }
   const VISITS_KEY = "visitsByContainer"; // storage.local: { [url]: { s: [cookieStoreId], t: lastVisit } }
+  const OWN_CONTAINERS_KEY = "arcContainers"; // storage.local: cookieStoreIds of containers Arc created
+  // Firefox's own four containers (Personal, Work, Banking, Shopping). They
+  // keep userContextId 1-4 for good -- the counter only ever goes up -- so no
+  // container Arc made can land on one of these ids, and none of them is ever
+  // Arc's to delete, whatever icon it carries.
+  const FIREFOX_CONTAINERS = new Set([1, 2, 3, 4].map((n) => `firefox-container-${n}`));
   const MAX_VISITS = 4000;
   const ITEM_VALUE = "arcfoxFav"; // name kept so bindings from 0.1.x survive
   const SPACE_VALUE = "arcfoxSpace";
@@ -67,6 +73,9 @@ const ArcFox = (() => {
   const pinKey = (spaceId) => PIN_PREFIX + spaceId;
   /** Favorites list of a space: per container, like Arc's per-profile favorites. */
   const favKey = (space) => (space?.container ? `${FAV_KEY}@${space.container}` : FAV_KEY);
+  // Firefox's cookie store for a space: its container, or the normal one.
+  const DEFAULT_STORE = "firefox-default";
+  const storeOf = (space) => space?.container || DEFAULT_STORE;
   const isFavKey = (key) => key === FAV_KEY || key.startsWith(`${FAV_KEY}@`);
   const spaceOfKey = (key) => (key.startsWith(PIN_PREFIX) ? key.slice(PIN_PREFIX.length) : null);
 
@@ -526,13 +535,27 @@ const ArcFox = (() => {
   }
 
   /**
+   * Whether `space` is the only space using its container. Spaces imported
+   * from one Arc profile share a container (they share logins, the way Arc's
+   * spaces do inside a profile), and a shared container belongs to no single
+   * space: naming it after one of them would rename it again behind the
+   * other's back, so Firefox's container menus would read "Personal" while
+   * you are in Work.
+   */
+  function ownsContainer(space, spaces) {
+    if (!space?.container || !space.ownContainer) return false;
+    return spaces.filter((s) => s.container === space.container).length < 2;
+  }
+
+  /**
    * Give the space's container the space's name, icon and color, so Firefox's
    * "Open in container" menus and the tab stripe read the same as Arc's
-   * footer. Only containers Arc made (ownContainer) are touched: a container
-   * the user keeps for their own reasons isn't Arc's to rename.
+   * footer. Only a container Arc made for this space alone (see ownsContainer)
+   * is touched: a container the user keeps for their own reasons, or one two
+   * spaces share, isn't Arc's to rename.
    */
   async function syncContainer(space) {
-    if (!space?.container || !space.ownContainer) return;
+    if (!ownsContainer(space, (await getState()).spaces)) return;
     const identity = await browser.contextualIdentities.get(space.container).catch(() => null);
     if (!identity) return;
     const color = COLORS[space.color] ? space.color : identity.color; // same palette as Firefox's
@@ -541,15 +564,41 @@ const ArcFox = (() => {
     await browser.contextualIdentities.update(space.container, { name, color }).catch(() => {});
   }
 
+  /**
+   * A space's favorites are stored under its container, so spaces sharing one
+   * share favorites (Arc does the same per profile). Changing a space's
+   * container would leave its favorites behind in the old container's list,
+   * where nothing shows them any more -- carry them over instead. Unless
+   * another space still reads that list: then they are its favorites too, and
+   * they stay.
+   */
+  async function moveFavorites(before, after, spaces) {
+    const from = favKey(before);
+    const to = favKey(after);
+    if (!before || from === to) return;
+    if (spaces.some((s) => s.id !== after.id && favKey(s) === from)) return;
+    const state = await getState();
+    const mine = listFor(state, from);
+    if (!mine.length) return;
+    const target = [...listFor(state, to)];
+    const seen = new Set(target.map((i) => i.url));
+    target.push(...mine.filter((i) => !seen.has(i.url)));
+    await writeLists({ [from]: [], [to]: target });
+    stateCache = null;
+    if (from !== FAV_KEY) await DATA.remove(from);
+  }
+
   async function saveSpace(space) {
     const state = await getState();
     const spaces = state.spaces.slice();
     const at = space.id ? spaces.findIndex((s) => s.id === space.id) : -1;
+    const before = at >= 0 ? spaces[at] : null;
     let saved;
     if (at >= 0) spaces[at] = saved = { ...spaces[at], ...space };
     else spaces.push((saved = { ...space, id: uid() }));
     stateCache = null;
     await DATA.set({ [SPACES_KEY]: spaces });
+    await moveFavorites(before, saved, spaces);
     await syncContainer(saved);
     notify();
     return saved;
@@ -578,6 +627,73 @@ const ArcFox = (() => {
     // container made before Arc put the space's icon in the name catches up.
     for (const space of spaces) await syncContainer(space);
     if (changed) notify();
+    // Write down the containers Arc is holding, so one left behind by a
+    // deleted space is still recognisable as Arc's later (see unusedContainers).
+    for (const space of spaces) if (space.ownContainer && space.container) await rememberContainer(space.container);
+  }
+
+  /** Note that Arc created this container, for unusedContainers to find later. */
+  async function rememberContainer(cookieStoreId) {
+    if (!cookieStoreId) return;
+    const known = (await DATA.get(OWN_CONTAINERS_KEY))[OWN_CONTAINERS_KEY] || [];
+    if (!known.includes(cookieStoreId)) await DATA.set({ [OWN_CONTAINERS_KEY]: [...known, cookieStoreId] });
+  }
+
+  /**
+   * Containers Arc made that no space points at any more: a space was deleted,
+   * or moved to another container. Firefox keeps them either way -- Arc never
+   * deletes a container by itself, because the logins inside one are not its
+   * to throw away -- so the space editor offers them for cleanup.
+   *
+   * A container counts as Arc's if Arc wrote it down when it made it. Imports
+   * from before 0.7.5 left no such note, so Arc's fingerprint icon counts too;
+   * Firefox's own four never do, and neither does anything a space still uses.
+   */
+  async function unusedContainers() {
+    const identities = await browser.contextualIdentities.query({}).catch(() => null);
+    if (!identities) return [];
+    const used = new Set((await getState()).spaces.map((s) => s.container).filter(Boolean));
+    const known = new Set((await DATA.get(OWN_CONTAINERS_KEY))[OWN_CONTAINERS_KEY] || []);
+    const out = [];
+    for (const c of identities) {
+      if (used.has(c.cookieStoreId) || FIREFOX_CONTAINERS.has(c.cookieStoreId)) continue;
+      if (!known.has(c.cookieStoreId) && c.icon !== "fingerprint") continue;
+      const tabs = await browser.tabs.query({ cookieStoreId: c.cookieStoreId }).catch(() => []);
+      out.push({ ...c, tabs: tabs.length });
+    }
+    return out;
+  }
+
+  /**
+   * Delete a container Arc made and nothing uses. Its cookies and logins go
+   * with it, so only the editor's two-click confirmation calls this. Refuses
+   * while a space points at the container, which would take that space's
+   * logins with it.
+   *
+   * Firefox leaves tabs that were open in a removed container open, still
+   * carrying its (now dead) cookieStoreId: they keep the session they had,
+   * reload into a container Firefox no longer lists, and nothing can put them
+   * back. Close them with it.
+   */
+  async function removeContainer(cookieStoreId) {
+    const state = await getState();
+    if (!cookieStoreId || state.spaces.some((s) => s.container === cookieStoreId)) return false;
+    const stranded = await browser.tabs.query({ cookieStoreId }).catch(() => []);
+    const gone = await browser.contextualIdentities.remove(cookieStoreId).catch(() => null);
+    if (gone && stranded.length) await browser.tabs.remove(stranded.map((t) => t.id)).catch(() => {});
+    const known = (await DATA.get(OWN_CONTAINERS_KEY))[OWN_CONTAINERS_KEY] || [];
+    if (known.includes(cookieStoreId)) {
+      await DATA.set({ [OWN_CONTAINERS_KEY]: known.filter((id) => id !== cookieStoreId) });
+    }
+    // Favorites are kept per container, so this list is unreachable without it.
+    const favs = `${FAV_KEY}@${cookieStoreId}`;
+    if (state.favLists.has(favs)) {
+      await writeList(favs, []);
+      stateCache = null;
+      await DATA.remove(favs);
+    }
+    if (gone) notify();
+    return !!gone;
   }
 
   async function moveSpace(spaceId, beforeSpaceId) {
@@ -606,6 +722,7 @@ const ArcFox = (() => {
     const state = await getState();
     const rest = state.spaces.filter((s) => s.id !== spaceId);
     if (!rest.length || rest.length === state.spaces.length) return false;
+    const gone = state.spaces.find((s) => s.id === spaceId);
     const doomed = (await spaceTabs(spaceId)).map((t) => t.id);
     // Favorite tabs of this space survive it (favorites belong to a container):
     // let go of the space so the next open takes them into the one you are in.
@@ -620,6 +737,15 @@ const ArcFox = (() => {
     await writeList(pinKey(spaceId), []);
     stateCache = null;
     await DATA.remove(pinKey(spaceId));
+    // Its favorites too, once no space is left that reads them: a list left
+    // behind in storage comes back the day a new space picks up the same
+    // container, with favorites nobody remembers saving.
+    const favs = favKey(gone);
+    if (favs !== FAV_KEY && !rest.some((s) => favKey(s) === favs)) {
+      await writeList(favs, []);
+      stateCache = null;
+      await DATA.remove(favs);
+    }
     for (const win of await browser.windows.getAll({ windowTypes: ["normal"] })) {
       if ((await windowValue(win.id, SPACE_VALUE)) === spaceId) await switchSpace(win.id, rest[0].id);
     }
@@ -662,11 +788,13 @@ const ArcFox = (() => {
       if (isFavKey(found.key)) return; // favorites belong to a container, not a space
       await moveItem(itemId, pinKey(spaceId));
     } else if (
-      space.container &&
-      tab.cookieStoreId !== space.container &&
+      !tab.incognito &&
+      tab.cookieStoreId !== storeOf(space) &&
       (isFavoritable(tab.url) || isNewTabUrl(tab.url))
     ) {
-      // A different container means the tab is reopened there.
+      // A different container means the tab is reopened there -- including a
+      // move into a space with no container, which would otherwise leave the
+      // tab logged in as (and marked with) the container it came from.
       const replacement = await createTabInSpace(tab.windowId, space, {
         url: isFavoritable(tab.url) ? tab.url : undefined,
         active: false,
@@ -769,7 +897,17 @@ const ArcFox = (() => {
     let count = 0;
     for (const sp of spaces) {
       const id = uid();
-      newSpaces.push({ id, name: sp.name, icon: sp.icon || "", color: sp.color, container: sp.container || null, ownContainer: !!sp.ownContainer });
+      newSpaces.push({
+        id,
+        name: sp.name,
+        icon: sp.icon || "",
+        color: sp.color,
+        container: sp.container || null,
+        ownContainer: !!sp.ownContainer,
+        // Which Arc profile it came from, so re-importing finds the container
+        // made for that profile last time instead of adding another.
+        ...(sp.arcProfile ? { arcProfile: sp.arcProfile } : {}),
+      });
       const list = [];
       for (const x of sp.pins) {
         if (x.type === "tab") list.push(item(x));
@@ -1250,6 +1388,9 @@ const ArcFox = (() => {
     if (!/^https?:\/\//i.test(url || "") || !cookieStoreId) return;
     const visits = await getVisits();
     const entry = visits[url] || { s: [], t: 0 };
+    // Reloads and in-page navigation land here over and over, and every note
+    // rewrites the whole table: nothing new to say, nothing to write.
+    if (entry.s.includes(cookieStoreId) && Date.now() - entry.t < 60_000) return;
     if (!entry.s.includes(cookieStoreId)) entry.s = [...entry.s, cookieStoreId].slice(-4);
     entry.t = Date.now();
     visits[url] = entry;
@@ -1483,7 +1624,11 @@ const ArcFox = (() => {
     focusTab,
     saveSpace,
     containerName,
+    ownsContainer,
     adoptArcContainers,
+    rememberContainer,
+    unusedContainers,
+    removeContainer,
     moveSpace,
     spaceTabs,
     deleteSpace,

@@ -122,3 +122,31 @@ input:focus, select:focus { outline: 2px solid var(--space); outline-offset: -1p
 }
 .picker-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); gap: 2px; }
 .picker-empty { padding: 20px; text-align: center; color: var(--muted); }
+
+/* Containers Arc made that no space uses (see renderCleanup) */
+.cleanup-list { display: flex; flex-direction: column; gap: 4px; }
+.cleanup-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--divider);
+  border-radius: 9px;
+}
+.cleanup-row .swatch { width: 10px; height: 10px; flex: none; border-radius: 50%; background: var(--c); }
+.cleanup-row .cname { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cleanup-row .cdetail { margin-left: auto; color: var(--muted); font-size: 11.5px; }
+.cleanup-row .remove {
+  height: 24px;
+  flex: none;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: #e5484d;
+  cursor: pointer;
+}
+.cleanup-row .remove:hover { background: var(--row-hover); }
+.cleanup-row .remove.armed { background: #e5484d; color: #fff; }
+.cleanup-row .remove:disabled { opacity: 0.5; }

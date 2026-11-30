@@ -25,9 +25,25 @@ export async function openSpaceEditor(windowId, spaceId = null) {
 
 async function deleteSpace(space) {
   const count = (await ArcFox.spaceTabs(space.id)).length;
+  const state = await ArcFox.getState();
+  // Favorites belong to the space's container, so they go only when no other
+  // space shares it (see ArcFox.deleteSpace).
+  const key = ArcFox.favKey(space);
+  const favs =
+    key !== ArcFox.FAV_KEY && !state.spaces.some((s) => s.id !== space.id && ArcFox.favKey(s) === key)
+      ? (state.favLists.get(key) || []).length
+      : 0;
+  const parts = [
+    count ? `closes ${count} tab${count === 1 ? "" : "s"}` : "",
+    "removes its pinned items",
+    favs ? `its ${favs} favorite${favs === 1 ? "" : "s"}` : "",
+  ].filter(Boolean);
+  // "closes 2 tabs, removes its pinned items, and its 5 favorites"
+  const last = parts.pop();
+  const rest = parts.length ? `${parts.join(", ")}${parts.length > 1 ? "," : ""} and ` : "";
   const ok = await confirmDialog(
     `Delete “${space.name}”?`,
-    count ? `This closes ${count} tab${count === 1 ? "" : "s"} and removes its pinned items.` : "Its pinned items are removed.",
+    `This ${rest}${last}.`,
     "Delete Space"
   );
   if (ok) await ArcFox.deleteSpace(space.id);
