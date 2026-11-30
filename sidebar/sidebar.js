@@ -571,8 +571,40 @@ const spacesBar = createSpacesBar({
 
 /* ---------- Toolbar ---------- */
 
-$("back").addEventListener("click", () => activeTab() && browser.tabs.goBack(activeTab().id).catch(() => {}));
-$("forward").addEventListener("click", () => activeTab() && browser.tabs.goForward(activeTab().id).catch(() => {}));
+/**
+ * Back or forward (dir -1 or 1). Cmd/Ctrl+click and middle-click open that
+ * history entry in a new tab, the way Firefox's own buttons do; Shift brings
+ * the new tab to the front. Nothing in the WebExtension API can read a tab's
+ * session history, so the new tab is a duplicate -- which carries the history
+ * with it -- stepped one entry in place.
+ */
+async function navigate(dir, e) {
+  const tab = activeTab();
+  if (!tab) return;
+  const step = (id) => (dir < 0 ? browser.tabs.goBack(id) : browser.tabs.goForward(id));
+  const mod = isMac ? e.metaKey : e.ctrlKey;
+  if (!mod && e.button !== 1) {
+    step(tab.id).catch(() => {});
+    return;
+  }
+  const copy = await browser.tabs
+    .duplicate(tab.id, { active: !!e.shiftKey, index: tab.index + 1 })
+    .catch(() => null);
+  if (!copy) return;
+  // Firefox gives the duplicate the original as its opener, so it would be
+  // adopted into this space anyway -- but a moment later, with the row
+  // flashing in whatever space the window is on. Say it up front.
+  await ArcFox.setTabSpace(copy.id, spaceOf(tab));
+  await step(copy.id).catch(() => {});
+  schedule(true);
+}
+
+for (const [id, dir] of [["back", -1], ["forward", 1]]) {
+  $(id).addEventListener("click", (e) => navigate(dir, e));
+  $(id).addEventListener("auxclick", (e) => e.button === 1 && navigate(dir, e));
+  // Middle-click on a button otherwise starts autoscroll.
+  $(id).addEventListener("mousedown", (e) => e.button === 1 && e.preventDefault());
+}
 $("reload").addEventListener("click", (e) => {
   const tab = activeTab();
   if (tab) browser.tabs.reload(tab.id, { bypassCache: e.shiftKey });
