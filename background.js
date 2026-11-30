@@ -133,14 +133,18 @@ async function discardIdleTabs() {
 }
 
 // Leaving a space puts its tabs out of sight: sweep shortly after, so they go
-// without waiting for the next scheduled pass.
+// without waiting for the next scheduled pass. An alarm, not a timer: this
+// page is an event page, and it is usually suspended long before five minutes
+// are up, which would take the timer with it.
+const SWEEP_ALARM = "arcsidebar:discard-idle";
+const SWEEP_SOON = "arcsidebar:discard-hidden";
 browser.tabs.onUpdated.addListener((_id, changes) => {
-  if (changes.hidden === true) setTimeout(discardIdleTabs, HIDDEN_IDLE_MINUTES * 60_000 + 5_000);
+  if (changes.hidden === true) browser.alarms.create(SWEEP_SOON, { delayInMinutes: HIDDEN_IDLE_MINUTES + 0.1 });
 }, { properties: ["hidden"] });
 
-browser.alarms.create("arcsidebar:discard-idle", { periodInMinutes: SWEEP_MINUTES });
+browser.alarms.create(SWEEP_ALARM, { periodInMinutes: SWEEP_MINUTES });
 browser.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === "arcsidebar:discard-idle") discardIdleTabs();
+  if (alarm.name === SWEEP_ALARM || alarm.name === SWEEP_SOON) discardIdleTabs();
 });
 
 browser.runtime.onStartup.addListener(() => ArcFox.announceToBadgeProviders());
