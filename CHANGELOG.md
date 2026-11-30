@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.7.5
+
+- Cmd/Ctrl+click (or middle-click) on the sidebar's back and forward buttons
+  opens that history entry in a new tab instead of moving the one you are on,
+  like Firefox's own toolbar buttons. The new tab opens behind; hold Shift to
+  go to it.
+- A container two spaces share is no longer renamed after one of them. Spaces
+  imported from the same Arc profile share a container (they share logins, as
+  Arc's own spaces do), but each of them claimed to own it, so the last space
+  to be saved put its name on it: Firefox's "Open Link in New … Tab" and the
+  container stripe read "Personal" while you were in Work. A shared container
+  now keeps the name it was made with, and only a space that has one to itself
+  gives it its name, icon and color.
+- A space's favorites follow it when you change its container. They are stored
+  per container (spaces sharing one share favorites), so they used to stay
+  behind in the old container's list, where nothing showed them any more.
+- Deleting a space also removes its favorites, unless another space shares the
+  container they belong to. A list left behind used to come back the day a new
+  space picked up the same container.
+- Moving a tab into a space with no container reopens it outside the container
+  it came from. It used to keep the old space's cookies, logins and container
+  stripe while sitting in a space that has none.
+- Re-importing from Arc finds the container it made for that profile last time
+  by the profile, not by its name — which Arc may have rewritten since — so it
+  stops leaving a second container behind.
+- Edit Space lists containers Arc made that no space uses any more, left
+  behind by a deleted space or by a space moved to another container, and
+  removes them on a second click. Removing one deletes its cookies and logins
+  and closes whatever tabs were still open in it — Firefox otherwise leaves
+  them open in a container it no longer lists.
+- Smaller: the sweep that unloads a hidden space's tabs is an alarm instead of
+  a timer the suspended background page used to take with it, and a page
+  revisited within the minute no longer rewrites Arc's table of which
+  container it was seen in.
+
 ## 0.7.4
 
 - Tabs can carry a line under their title saying what another extension is doing in them.
