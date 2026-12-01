@@ -836,16 +836,6 @@ async function onMenuClicked(info, tab) {
     await ArcFox.createTabInSpace(windowId, space, { url: info.linkUrl, index, active: false });
     await ArcFox.syncVisibility(windowId);
     ArcFox.notify();
-    // The tab is hidden until you go to that space, so nothing on screen would
-    // show that the click did anything.
-    browser.runtime
-      .sendMessage({
-        type: "arcfox:opened-in-space",
-        windowId,
-        spaceId: space.id,
-        text: `Opened in ${ArcFox.containerName(space)}`,
-      })
-      .catch(() => {});
     return;
   }
   if (id.startsWith(MOVE_PREFIX)) {

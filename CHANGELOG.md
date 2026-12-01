@@ -2,6 +2,9 @@
 
 ## 0.7.6
 
+- The line at the bottom of the sidebar that said what just happened ("Undone:
+  moved tab", with an Undo button) is gone. Cmd/Ctrl+Z and Shift+Cmd/Ctrl+Z
+  still undo and redo, without saying anything.
 - A finished download in the sidebar can be dragged out: it carries the file's
   own `file://` address, so dropping it on a Firefox tab opens the file and
   dropping it in a text field writes its path. It is a file link, not a copy
@@ -12,7 +15,7 @@
   new tab at the top of that space's list, without taking you there. Firefox's
   own item next to it names a container — which can be shared by two spaces,
   or by none — so it offered to open a link in "Personal" while you were in
-  Work. The sidebar says where the tab went, with a Switch back.
+  Work.
 
 ## 0.7.5
 

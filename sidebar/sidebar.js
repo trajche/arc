@@ -18,7 +18,6 @@ const els = {
   newTab: $("new-tab"),
   clear: $("clear"),
   newTabLink: $("new-tab-link"),
-  toast: $("toast"),
 };
 
 const state = {
@@ -691,53 +690,15 @@ document.addEventListener("keydown", (e) => {
 
 /* ---------- Undo ---------- */
 
-let toastTimer = 0;
-let seenUndoAt = 0;
-
-/** A line at the bottom of the sidebar, with the way back. */
-function showToast(text, action = null) {
-  clearTimeout(toastTimer);
-  els.toast.replaceChildren(
-    h("span", { className: "toast-text" }, text),
-    action
-      ? h(
-          "button",
-          { className: "toast-act", onclick: action.run },
-          action.label,
-          // An action with no shortcut of its own says nothing where the key is.
-          action.key === null ? null : h("span", { className: "toast-key" }, action.key || (isMac ? "⌘Z" : "Ctrl+Z"))
-        )
-      : null
-  );
-  els.toast.hidden = false;
-  toastTimer = setTimeout(() => (els.toast.hidden = true), 7000);
-}
-
+/**
+ * Cmd/Ctrl+Z and its redo. Silent: the sidebar used to put a line at its
+ * bottom saying what just happened, with the way back on it, and that line is
+ * gone.
+ */
 async function stepHistory(which) {
   const label = which === "redo" ? await ArcFox.redo() : await ArcFox.undo();
-  if (!label) {
-    showToast(which === "redo" ? "Nothing to redo" : "Nothing to undo");
-    return;
-  }
-  const back = which === "redo" ? "undo" : "redo";
-  showToast(`${which === "redo" ? "Redone" : "Undone"}: ${label.toLowerCase()}`, {
-    label: back === "redo" ? "Redo" : "Undo",
-    key: back === "redo" ? (isMac ? "⇧⌘Z" : "Ctrl+Shift+Z") : isMac ? "⌘Z" : "Ctrl+Z",
-    run: () => stepHistory(back),
-  });
-  schedule(true);
+  if (label) schedule(true);
 }
-
-// Every action records a point to come back to, here or in the background
-// (Cmd/Ctrl+W). The newest entry is what the toast offers to take back.
-browser.storage.onChanged.addListener((changes, area) => {
-  if (area !== "session" || !changes.undo) return;
-  const stack = changes.undo.newValue || [];
-  const top = stack[stack.length - 1];
-  if (!top || top.quiet || !(top.at > seenUndoAt)) return;
-  seenUndoAt = top.at;
-  showToast(top.label, { label: "Undo", run: () => stepHistory("undo") });
-});
 
 const pinById = (id) => state.pins.find((i) => i.id === id);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -1308,18 +1269,6 @@ function noteNavigation(tabId, label) {
 browser.runtime.onMessage.addListener((msg) => {
   if (msg?.type === "arcfox:changed") schedule(true);
   if (msg?.type === "arcfox:navigating" && msg.tabId !== undefined) noteNavigation(msg.tabId, msg.label);
-  // A link opened into another space lands in a hidden tab: say where it went,
-  // with the way there (see "Open Link in Space" in background.js).
-  if (msg?.type === "arcfox:opened-in-space" && msg.windowId === state.windowId) {
-    showToast(msg.text, {
-      label: "Switch",
-      key: null,
-      run: async () => {
-        await ArcFox.switchSpace(state.windowId, msg.spaceId);
-        schedule(true);
-      },
-    });
-  }
   if (msg?.type === "arcfox:focus-address" && msg.windowId === state.windowId) {
     browser.storage.session.remove("focusAddress");
     address.focus();
