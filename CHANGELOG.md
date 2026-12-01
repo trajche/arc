@@ -2,6 +2,12 @@
 
 ## 0.7.6
 
+- A finished download in the sidebar can be dragged out: it carries the file's
+  own `file://` address, so dropping it on a Firefox tab opens the file and
+  dropping it in a text field writes its path. It is a file link, not a copy
+  of the file — Firefox has never let a page or an extension hand a file
+  itself to the desktop, so Finder and other apps get the link, and "Show in
+  Folder" is still the way to a real drag.
 - Right-click a link: "Open Link in Space" opens it in any other space, in a
   new tab at the top of that space's list, without taking you there. Firefox's
   own item next to it names a container — which can be shared by two spaces,

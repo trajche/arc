@@ -553,6 +553,8 @@ body.pins-collapsed #pinned { display: none; }
   cursor: default;
 }
 .dl:hover { background: var(--row-hover); }
+.dl[draggable="true"] { cursor: grab; }
+.dl.dragging { opacity: 0.5; }
 
 .dl-icon {
   flex: none;

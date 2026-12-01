@@ -35,6 +35,19 @@ function fileName(item) {
   }
 }
 
+/**
+ * file:// URL for a download's path, for dragging it out of the sidebar.
+ * Each segment is escaped on its own, so a "#" or "?" in a file name stays
+ * part of the path; a Windows drive letter ("C:") is left as it is, since
+ * escaping its colon would make the URL point nowhere.
+ */
+function fileUrl(path) {
+  const parts = path.replace(/\\/g, "/").split("/");
+  const escaped = parts.map((p) => (/^[A-Za-z]:$/.test(p) ? p : encodeURIComponent(p)));
+  const joined = escaped.join("/");
+  return "file://" + (joined.startsWith("/") ? joined : "/" + joined);
+}
+
 function bytes(n) {
   if (!(n > 0)) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -238,6 +251,23 @@ export function createDownloads(ctx) {
       const current = items.get(item.id);
       if (current) rowMenu(current, e.clientX, e.clientY);
     });
+    // Drag a finished download out of the tray: the file's own file:// URL,
+    // plus its path as text for whatever reads plain text. Firefox has never
+    // let a page or an extension hand the file itself to the desktop
+    // (bugzilla 570164; Chromium's "DownloadURL" type does not exist here),
+    // so this drops as a file link, not as a copy of the file.
+    el.addEventListener("dragstart", (e) => {
+      const current = items.get(item.id);
+      if (!current?.filename || current.state !== "complete") return e.preventDefault();
+      const url = fileUrl(current.filename);
+      const name = fileName(current);
+      e.dataTransfer.effectAllowed = "copyLink";
+      e.dataTransfer.setData("text/uri-list", url);
+      e.dataTransfer.setData("text/x-moz-url", `${url}\n${name}`);
+      e.dataTransfer.setData("text/plain", current.filename);
+      el.classList.add("dragging");
+    });
+    el.addEventListener("dragend", () => el.classList.remove("dragging"));
     return el;
   }
 
@@ -261,6 +291,8 @@ export function createDownloads(ctx) {
 
     name.textContent = fileName(item);
     el.title = item.filename || item.url;
+    // Only a file that is all there can be dragged anywhere.
+    el.draggable = item.state === "complete" && !!item.filename;
 
     if (item.state === "complete") sub.textContent = bytes(total || got);
     else if (isFailed(item))
