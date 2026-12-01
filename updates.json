@@ -126,6 +126,11 @@
           "version": "0.7.5",
           "update_link": "https://github.com/trajche/arc/releases/download/v0.7.5/arc-0.7.5.xpi",
           "update_hash": "sha256:0d49230ccc3c5a7d91612a1895acbc0a8d41d16a2576ed4d8559a997c5da4c1f"
+        },
+        {
+          "version": "0.7.6",
+          "update_link": "https://github.com/trajche/arc/releases/download/v0.7.6/arc-0.7.6.xpi",
+          "update_hash": "sha256:9e9a909aefaea34cd480970995ce43c166957f8cb4b9971e978412379341a6e1"
         }
       ]
     }
